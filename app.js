@@ -13,7 +13,46 @@ async function boot(){
  ;['Barishal','Bogura','Brahmanbaria','Chattogram','Cumilla','Jashore','Chapainawabganj'].forEach((n,i)=>{let f=D[[3,5,6,8,10,21,44][i]];f.old=f.n;f.n=n})
  D.forEach(d=>{d.d=d;d.div=Object.keys(divisions).find(n=>divisions[n].includes(d.id))})
  U.forEach(u=>{u.u=u;u.d=D[u.parent]});V.forEach(v=>{v.u=U[v.parent];v.d=v.u.d})
- ready=true;areas=[259,2490,3510,3340,4256].map(i=>V[i]);draw();$('export').disabled=false
+ ready=true;updateCascade();areas=[259,2490,3510,3340,4256].map(i=>V[i]);draw();$('export').disabled=false
+}
+const fields=[0,1,2,3].map(i=>$('region'+i))
+let example=true
+function updateCascade(index=-1,open=false){
+ for(let i=index+1;i<fields.length;i++){
+  let el=fields[i]
+  el.options.length=1
+  el.selectedIndex=0
+  el.disabled=true
+  el.parentElement.hidden=true
+ }
+ let i=index+1
+ if(i===0||i<4&&fields[index].selectedIndex>0){
+  let list=i===0?Object.keys(divisions).map(n=>({id:n,n})):i===1?D.filter(d=>d.div===fields[0].value):[U,V][i-2].filter(a=>a.parent===Number(fields[index].value))
+  let next=fields[i]
+  list.sort((a,b)=>a.n.localeCompare(b.n)).forEach(a=>next.add(new Option(a.n,String(a.id))))
+  next.disabled=!list.length
+  next.parentElement.hidden=false
+  if(open&&list.length){
+   next.focus()
+   try{next.showPicker?.()}catch{}
+  }
+ }
+ $('addArea').disabled=!fields[0].selectedIndex
+ $('areaHint').textContent=example?'Your first area will replace the sample map.':'Stop at any level. Add more areas to combine them.'
+}
+fields.forEach((el,i)=>el.onchange=()=>updateCascade(i,true))
+function addAreas(list){
+ let before=example?[]:areas
+ areas=uniq(before.concat(list))
+ example=false
+ draw()
+ $('areaHint').textContent=areas.length===before.length?'Already selected. Choose another area.':'Area added. Choose another area to combine them.'
+}
+$('addArea').onclick=()=>{
+ let i=fields.findLastIndex(f=>f.selectedIndex>0)
+ if(i<0)return
+ let value=fields[i].value
+ addAreas(i?[[D,U,V][i-1][Number(value)]]:divisions[value].map(id=>D[id]))
 }
 function search(){
  if(!ready)return
@@ -21,14 +60,14 @@ function search(){
  $('choices').replaceChildren()
  for(let a of list.filter(a=>[a.n,a.d?.old,a.d?.n,a.u?.n].join(' ').toLowerCase().includes(q)).slice(0,40)){
  let b=document.createElement('button');b.textContent=uniq([a.n,a.u?.n,a.d?.n]).join(' · ')
- b.onclick=()=>{areas=uniq(areas.concat(level?[a]:divisions[a.n].map(i=>D[i])));$('search').value='';$('choices').replaceChildren();draw()}
+ b.onclick=()=>{addAreas(level?[a]:divisions[a.n].map(i=>D[i]));$('search').value='';$('choices').replaceChildren();draw()}
  $('choices').append(b)}
  if(!$('choices').children.length)$('choices').textContent='No matching area'
 }
 $('search').oninput=$('search').onfocus=search
 $('level').onchange=()=>{$('search').value='';$('search').focus();search()}
 document.addEventListener('click',e=>{if(!['level','search'].includes(e.target.id))$('choices').replaceChildren()})
-function clearAll(){areas=[];points=[];custom=[];theme=[];fileName=themeName='';for(let k of ['file','csv','source','gps'])$(k).value='';for(let k of ['report','data','msg'])$(k).textContent='';draw()}
+function clearAll(){if(!ready)return;example=false;updateCascade();$('search').value='';areas=[];points=[];custom=[];theme=[];fileName=themeName='';for(let k of ['file','csv','source','gps'])$(k).value='';for(let k of ['report','data','msg'])$(k).textContent='';draw()}
 $('clear').onclick=clearAll;$('reset').onclick=()=>location.reload()
 buttons.forEach((b,i)=>b.onclick=()=>{mode=i;z=1;draw()})
 for(let id of ['checks','font','palette','width','format','source'])$(id).oninput=()=>draw()
@@ -90,7 +129,7 @@ function draw(){
  let base=f=>[ds.includes(f)?mode===2?"#f8e6b6":tint(ds.indexOf(f)):'#f0f1ee']
  let mid=f=>[us.includes(f)?color(ds.indexOf(f.d)):tint(ds.indexOf(f.d))]
  let local=f=>[vs.includes(f)?color(ds.indexOf(f.d)+3*vs.filter(v=>v.u===f.u).indexOf(f)):tint(ds.indexOf(f.d))]
- let details=us.length?us:ds,sub=ds.length?U.filter(u=>ds.includes(u.d)):D
+ let details=uniq(areas.map(a=>a.u||a.d)),sub=ds.length?U.filter(u=>ds.includes(u.d)):D
  let keys=ds.map((f,i)=>[f.n,tint(i)]),subkeys=us.map(f=>[f.n,mid(f)[0]])
  let extras=uniq(theme.map(f=>f.n)),more=[...groups,...extras]
  W=1500;H=Math.max(900,mode===0?details.length*245+56:mode===2?points.length*44+265:0,mode===2?areas.length*45+260:0)
@@ -134,7 +173,7 @@ function draw(){
  let mm=+val('width')
  svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${mm}mm" height="${mm*H/W}mm" font-family="${val('font')}" fill="#172421"><rect width="100%" height="100%" fill="white"/>${svg}</svg>`
  $('paper').innerHTML=svg;fit()
- $('chips').replaceChildren();areas.forEach(a=>{let b=document.createElement('button');b.style.setProperty('--dot',color(ds.indexOf(a.d)));b.textContent=a.n+'  ×';b.title=uniq([a.u?.n,a.d.n]).join(', ');b.onclick=()=>{areas=areas.filter(v=>v!==a);draw()};$('chips').append(b)})
+ $('chips').replaceChildren();areas.forEach(a=>{let b=document.createElement('button');b.style.setProperty('--dot',color(ds.indexOf(a.d)));b.textContent=a.n+'  ×';b.title=uniq([a.u?.n,a.d.n]).join(', ');b.onclick=()=>{example=false;areas=areas.filter(v=>v!==a);draw()};$('chips').append(b)})
  $('count').textContent=[ds,us,vs,points].map((a,i)=>a.length+' '+['district','upazila','union','point'][i]+(a.length===1?'':'s')).join('  ·  ')
  $('caption').textContent=`Study area in ${ds.length&&ds.length<9?names(ds)+', ':''}Bangladesh. `+(us.length&&us.length<=8?'Selected upazilas include '+names(us)+'. ':'')+(vs.length&&vs.length<=10?'Selected unions and local units include '+names(vs)+'. ':'')+(points.length?`${points.length} sampling site${points.length===1?'':'s'}. `:'')+`Boundaries from geoBoundaries gbOpen Bangladesh (2020, simplified, CC BY 3.0 IGO). WGS 84 coordinates with a local equirectangular projection per panel.`+((custom.length||theme.length)?' Additional layers from '+(val('source')||'user-supplied data')+'.':'')
  $('size').textContent=mm+' mm';$('dims').textContent=mm+' × '+(mm*H/W).toFixed(1)+' mm'+($('format').selectedIndex?'  ·  '+pixels()+' × '+Math.round(pixels()*H/W)+' px':'')
@@ -157,7 +196,7 @@ function mapPoints(rows){
  return {x,y,v,u,d,n:n||'Site '+(i+1),g,group:gs.indexOf(g),b:[x,y,x,y]}
  })
  if(!next.length)throw Error('Add at least one coordinate pair.')
- points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=2
+ example=false;updateCascade();points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=2
  let missing=points.filter(p=>!p.v).length
  $('msg').textContent=missing?missing+' site(s) without a local match. Verify the coordinates.':''
  $('report').textContent=points.length+(points.length===1?' site mapped':' sites mapped');draw()
@@ -195,7 +234,7 @@ $('file').onchange=async e=>{
  if(rows.length)mapPoints(rows)
  if(polys.length){
  if($('layer').selectedIndex){theme=polys;themeName=val('layer')}
- else{custom=polys;areas=[];mode=1;fileName=file.name}
+ else{example=false;updateCascade();custom=polys;areas=[];mode=1;fileName=file.name}
  }
  $('data').textContent=[fileName,themeName].filter(Boolean).join(' · ')||file.name
  if(!rows.length)$('msg').textContent=''

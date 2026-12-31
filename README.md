@@ -2,7 +2,7 @@
 
 [Open the editor](https://farhaz-sakib.github.io/study-map/)
 
-Choose Panels, Locator or Site index. Clear the example before adding your own study areas. Use a current desktop browser. You can also serve this directory with a static HTTP server.
+Choose Panels, Locator or Site index. Choose a division, then optionally a district, upazila or thana, and union or ward. Click Add this area at any level. The first selection replaces the example. Repeat to combine areas. Use a current desktop browser. You can also serve this directory with a static HTTP server.
 
 ## Inputs
 
