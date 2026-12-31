@@ -1,10 +1,10 @@
 'use strict'
 const $=id=>document.getElementById(id), val=id=>$(id).value, uniq=a=>[...new Set(a.filter(Boolean))], esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-let D,U,V,areas=[],points=[],mode=3,z=1,ready=false,W=1500,H=900,svg='',custom=[],theme=[],themeName='',fileName=''
+let D,U,V,areas=[],points=[],mode=1,z=1,ready=false,W=1500,H=900,svg='',custom=[],theme=[],themeName='',fileName=''
 const divisions={'Barishal':[2,3,4,22,50,51],'Chattogram':[1,6,7,8,10,11,15,25,30,47,54],'Dhaka':[12,14,17,18,27,32,34,37,41,42,52,57,62],'Khulna':[0,9,21,23,26,29,33,36,40,56],'Mymensingh':[20,38,45,58],'Rajshahi':[5,24,39,43,44,48,53,59],'Rangpur':[13,16,28,31,46,49,55,63],'Sylhet':[19,35,60,61]}
 const options=['North arrow','Scale bar','Coordinate grid','Legend','Site numbers','Zoom lines','Place labels','Show finer boundaries']
 $('checks').innerHTML=options.map((s,i)=>`<label><input type="checkbox" checked id="o${i}">${s}</label>`).join('')
-const on=i=>$('o'+i).checked, buttons=[...document.querySelectorAll('nav button:not(#single)'),$('single')]
+const on=i=>$('o'+i).checked, buttons=[$('panels'),$('linked'),$('sites'),$('single')]
 const palettes=[['#1a9abe','#e3665e','#e5a025','#8666b1','#339d7e','#b36188'],['#138269','#a99835','#33788f','#789c55','#b97d43'],['#434343','#888888','#686868','#aaa']]
 function color(i){let p=palettes[$('palette').selectedIndex];return p[i%p.length]}
 const names=a=>a.map(f=>f.n).join(', ')
@@ -14,6 +14,7 @@ async function boot(){
  D.forEach(d=>{d.d=d;d.div=Object.keys(divisions).find(n=>divisions[n].includes(d.id))})
  U.forEach(u=>{u.u=u;u.d=D[u.parent]});V.forEach(v=>{v.u=U[v.parent];v.d=v.u.d})
  try{let res=await fetch('places.gz');places=await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).json()}catch{ $('msg').textContent='Settlement points unavailable.' }
+ try{let r=await fetch('water.gz');water=await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).json()}catch{}
  ready=true;updateCascade();draw();$('export').disabled=false
 }
 const fields=[0,1,2,3,4].map(i=>$('region'+i))
@@ -39,9 +40,9 @@ function updateCascade(index=-1,open=false){
   }
  }
  $('addArea').disabled=!fields[0].selectedIndex
- $('areaHint').textContent=fields[3].selectedIndex>0?'Settlements are approximate points. Add this area saves the union or ward.':'Select a place on the map or use the menus. Add areas to view them together.'
+ $('areaHint').textContent=fields[3].selectedIndex>0?'Settlements are approximate points. Add this area saves the union or ward.':'Choose a place to update the figure. Add each area to combine selections.'
 }
-fields.forEach((el,i)=>el.onchange=()=>{browse=true;mode=3;z=1;updateCascade(i,true);draw()})
+fields.forEach((el,i)=>el.onchange=()=>{browse=true;if(mode!==3)mode=1;z=1;updateCascade(i,true);draw()})
 function addAreas(list){
  let before=example?[]:areas
  areas=uniq(before.concat(list));browse=areas.length===1&&current().v===areas[0]
@@ -262,6 +263,164 @@ function boundaries(path,X,Y){
   svg+='</g>'
  })
 }
+let water={land:[],rivers:[]},zoomCaption=''
+function linkedFigure(){
+ let {depth,division,d,u,v,p}=current()
+ let pending=browse&&depth>0, demo=!pending&&!areas.length&&!points.length&&!custom.length
+ let selected=demo?[V[1577],V[4286]]:pending?v?[v]:u?[u]:d?[d]:D.filter(f=>f.div===division):areas
+ let survey=demo?[]:points,local=pending&&v&&places[v.id]?.[p]
+ let chosen=selected.length?selected:custom
+ let ds=uniq(selected.map(f=>f.d)),divs=uniq(ds.map(f=>f.div))
+ let focus=[...chosen,...custom,...survey]
+ if(!focus.length)focus=D
+ let bb=bounds(focus)
+ let intersects=(b,e)=>b[0]<=e[2]&&b[2]>=e[0]&&b[1]<=e[3]&&b[3]>=e[1]
+ if(!ds.length)ds=D.filter(f=>intersects(f.b,bb))
+ let broad=selected.length&&selected.every(f=>!f.u)
+ let middle=ds.length?ds:focus
+ if(broad&&ds.length===1)middle=D.filter(f=>f.div===ds[0].div)
+ if(broad&&ds.length>1)middle=ds
+ let focusLabel=custom.length&&!selected.length?'Custom boundary':broad&&divs.length===1&&ds.length===divisions[divs[0]].length?divs[0]+' Division':selected.length<=3&&selected.length?names(selected):'Study area'
+ let captionName=focusLabel==='Study area'&&ds.length&&ds.length<7?names(ds):focusLabel
+ let red='#c83532',blue='#85b5d2',ink='#1e302f',gold='#f5c377'
+ let bar=$('crumbs')
+ let hint=document.createElement('strong')
+ hint.textContent=demo?'Example · Jamalpur':pending?'Preview · '+focusLabel:'Study area · '+focusLabel
+ bar.append(hint)
+ if(pending&&areas.length){let a=document.createElement('button');a.className='all';a.textContent='All added areas';a.onclick=()=>{browse=false;draw()};bar.append(a)}
+ let mapName=ds.length===1?ds[0].n+' District':'Selected districts'
+ let hasRiver=false
+ function frame(id,x,y,w,h,features,pad){
+  let [l,b,r,t]=bounds(features),cx=(l+r)/2,cy=(b+t)/2,cos=Math.cos(cy*Math.PI/180)
+  let k=Math.min(w/Math.max(.015,(r-l)*cos),h/Math.max(.015,t-b))*pad
+  let X=n=>x+w/2+(n-cx)*k*cos,Y=n=>y+h/2-(n-cy)*k
+  let e=[cx-w/(2*k*cos),cy-h/(2*k),cx+w/(2*k*cos),cy+h/(2*k)]
+  let visible=f=>intersects(f.b,e)
+  let coords=ring=>'M'+ring.map(([a,b])=>X(a).toFixed(1)+','+Y(b).toFixed(1)).join('L')
+  function shape(f,fill='none',stroke='#abaea2',sw=1,attr=''){
+   if(!visible(f))return
+   let path=f.c.flat().map(ring=>coords(ring)+'Z').join('')
+   svg+=`<path d="${path}" fill="${fill}" fill-rule="evenodd" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round" ${attr}><title>${esc(f.n)}</title></path>`
+  }
+  function box(fs){
+   let [a,b,c,d]=bounds(fs),m=(X(a)+X(c))/2,n=(Y(b)+Y(d))/2,dx=Math.max(10,(X(c)-X(a))/2+3),dy=Math.max(9,(Y(b)-Y(d))/2+3)
+   return [Math.max(x+1,m-dx),Math.max(y+1,n-dy),Math.min(x+w-1,m+dx),Math.min(y+h-1,n+dy)]
+  }
+  let big=id==='c',national=id==='a'
+  let sand='#f2efe7'
+  rect(x,y,w,h,water.land.length?'#e3eff4':sand,'none')
+  svg+=`<clipPath id="map${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}"/></clipPath><g clip-path="url(#map${id})">`
+  for(let ring of water.land)svg+=`<path d="${coords(ring)}Z" fill="${sand}" stroke="#c8ceca" stroke-width=".7"/>`
+  let scale=e[2]-e[0],detail=scale<1.6?V:scale<4?U:D
+  let layers=national?D:big?detail:scale>4?D:U
+  let context=layers.filter(visible)
+  if(national){for(let f of D)shape(f,'none','#273933',4);for(let f of D)shape(f,ds.includes(f)?gold:'#faf8ef','#8c968e',.85)}
+  else{
+   for(let f of context)shape(f,'none','#a9aca5',big?1.1:.85,layers===V?'stroke-dasharray="5 3"':'')
+   for(let f of U)if(scale<1.6)shape(f,'none','#919d92',1.45)
+   for(let f of D)shape(f,'none','#a3a9a1',1.4)
+   if(!big)for(let f of middle)shape(f,'none',ink,2.6)
+   if(big)for(let f of theme)shape(f,color(f.group),'#657b76',.9,'fill-opacity=".38"')
+  }
+  for(let river of water.rivers){
+   let first=river.findIndex(([a,b])=>a>=e[0]&&a<=e[2]&&b>=e[1]&&b<=e[3])
+   if(first<0)continue
+   hasRiver=true
+   svg+=`<path d="${coords(river)}" stroke="${blue}" fill="none" stroke-width="${national?1:big?2.8:1.6}" opacity=".86"/>`
+  }
+  if(!national){
+   if(big&&chosen.length>1&&!custom.length){
+    let edges=new Map()
+    for(let f of chosen)for(let ring of f.c.flat())for(let i=1;i<ring.length;i++){
+     let a=ring[i-1],b=ring[i],key=String(a)<String(b)?a+'|'+b:b+'|'+a
+     if(edges.has(key))edges.delete(key);else edges.set(key,[a,b])
+    }
+    svg+='<path d="'+Array.from(edges.values(),coords).join('')+'" stroke="'+red+'" stroke-width="4.2" stroke-linecap="round" fill="none"/>'
+   }else for(let f of chosen)shape(f,big?'none':'#eb8678',red,big?4.2:1.7,'fill-opacity=".65"')
+   if(custom!==chosen&&big)for(let f of custom)shape(f,'none',red,3.4)
+  }
+  let occupied=[[x+36,y+30,66,50],[x+w-60,y+78,100,148],[x+110,y+h-42,220,85]]
+  function label(a,b,s,size,active=false,force=false){
+   let width=s.length*size*.51
+   if(big&&active&&!force){for(let delta of [0,-38,38,-72,72])if(!survey.some(f=>Math.abs(X(f.x)-a)<width/2+35&&Math.abs(Y(f.y)-b-delta)<32)){b+=delta;break}}
+   if(a<x+width/2+5||a>x+w-width/2-5||b<y+size||b>y+h-8)return
+   if(!force&&occupied.some(([u,v,q,h])=>Math.abs(u-a)<(q+width)/2+6&&Math.abs(v-b)<(h+size)/2+5))return
+   occupied.push([a,b,width,size])
+   text(a,b,s,size,'middle',active,`fill="${active?ink:'#58665f'}" stroke="#fcfaf4" stroke-width="4" paint-order="stroke" ${active?'':'font-style="italic"'}`)
+  }
+  if(on(6)){
+   if(national){
+    for(let [s,a,b] of [['Rangpur',89.25,25.65],['Rajshahi',88.92,24.51],['Dhaka',90.35,23.84],['Sylhet',91.7,24.87],['Khulna',89.3,22.86],['Barishal',90.37,22.2],['Chattogram',91.93,22.56],['INDIA',91.6,25.97],['Bay of Bengal',89.73,21.04]])label(X(a),Y(b),s,15)
+   }else{
+    let named=big?selected:U.filter(f=>ds.includes(f.d)&&visible(f))
+    for(let f of named){let [a,b]=anchor(f);label(X(a),Y(b),f.n,big?21:15,true)}
+    if(big)for(let f of context){let [a,b]=anchor(f);label(X(a),Y(b),f.n,17)}
+   }
+  }
+  if(big){
+   if(local){
+    let [n,a,b]=local
+    svg+=`<circle cx="${X(a)}" cy="${Y(b)}" r="8" fill="#076750" stroke="white" stroke-width="2"/>`
+    label(X(a),Y(b)-15,n,21,true,true)
+   }
+   survey.forEach((f,i)=>{
+    let a=X(f.x),b=Y(f.y)
+    svg+=`<circle cx="${a}" cy="${b}" r="6.4" fill="${red}" stroke="white" stroke-width="1.7"><title>${esc(f.n)}</title></circle>`
+    if(on(4))text(a+9,b-8,'S'+(i+1),18,'start',true,'stroke="white" stroke-width="5" paint-order="stroke"')
+   })
+  }
+  svg+='</g>'
+  rect(x,y,w,h,'none',ink,2)
+  rect(x+7,y+7,53,39,'#ffffffed','none')
+  text(x+33,y+36,'('+id+')',29,'middle',true,'font-family="Arial,sans-serif"')
+  if(on(2)){
+   for(let i of [0,1]){
+    let min=e[i],max=e[i+2],step=nice((max-min)/(big?3:2))
+    for(let a=Math.ceil(min/step)*step;a<max;a+=step){
+     let pos=i?Y(a):X(a),s=+a.toFixed(step<.01?4:step<1?2:1)+'°'+(i?'N':'E')
+     if(i&&pos>y+35&&pos<y+h-35){line(x-8,pos,x,pos);text(x-14,pos,s,16,'middle',false,`transform="rotate(-90 ${x-14} ${pos})"`)}
+     if(!i&&pos>x+30&&pos<x+w-30){line(pos,y+h,pos,y+h+7);text(pos,y+h+26,s,16,'middle')}
+    }
+   }
+  }
+  if(on(0)&&big){
+   let a=x+w-66,j=y+70
+   text(a,j,'N',28,'middle',true)
+   svg+=`<path d="M${a} ${j+11}l-23 78 23-19 23 19Z" fill="${ink}"/><path d="M${a} ${j+16}v51l18 15Z" fill="white"/>`
+  }
+  if(on(1)&&!national){
+   let km=nice(w*.26*111.195/k),len=km*k/111.195,a=x+34,j=y+h-40
+   rect(a-18,j-35,len+95,60,'#ffffffcf','none')
+   rect(a,j,len,10,'white',ink);rect(a,j,len/2,10,ink)
+   text(a,j-9,'0',18,'middle');text(a+len,j-9,+km.toPrecision(3)+' km',18,'middle')
+  }
+  return {x,y,w,h,box}
+ }
+ let A=frame('a',53,20,435,350,D,.91)
+ let B=frame('b',53,482,435,350,[...middle,...focus],broad&&ds.length>1?.61:.84)
+ let C=frame('c',612,20,860,812,focus,.84)
+ if(on(5)){
+  let link=(a,b,c,d)=>svg+=`<path d="M${a} ${b}L${c} ${d}" fill="none" stroke="${red}" stroke-width="1.9" stroke-dasharray="6 4" opacity=".88"/>`
+  let [a,b,c,d]=A.box(middle)
+  rect(a,b,c-a,d-b,'none',red,2.5);link(a,d,B.x,B.y);link(c,d,B.x+B.w,B.y)
+  let [j,k,l,m]=B.box(focus)
+  rect(j,k,l-j,m-k,'none',red,2.5);link(l,k,C.x,C.y);link(l,m,C.x,C.y+C.h)
+ }
+ if(on(3)){
+  let items=[[focusLabel,'none',red],[mapName,gold,'#a79473']];if((bb[2]-bb[0])<1.2)items.push(['Union / ward boundary','dash',ink])
+  if(hasRiver)items.push(['Major river','line',blue])
+  if(survey.length)items.push(['Sampling point','dot',red])
+  if(local)items.push([local[0],'dot','#076750'])
+  items.forEach(([s,f,c],i)=>{
+   let a=68+[0,585,996][i%3],b=910+Math.floor(i/3)*40
+   if(f==='dot')svg+=`<circle cx="${a+16}" cy="${b-7}" r="7" fill="${c}"/>`
+   else if(f==='line'||f==='dash')svg+=`<path d="M${a} ${b-6}h36" stroke="${c}" stroke-width="${f==='line'?4:2}" ${f==='dash'?'stroke-dasharray="5 3"':''}/>`
+   else rect(a,b-21,35,19,f,c,2.7)
+   text(a+47,b,s,Math.min(23,(i%3?610:920)/s.length))
+  })
+ }
+ zoomCaption=(demo?'Example. ':'')+'(a) Bangladesh. (b) '+(broad&&ds.length===1?ds[0].div+' Division':ds.length<=4?names(ds):'Regional context')+'. (c) '+captionName+(local?' · '+local[0]+' (GeoNames, CC BY 4.0)':'')+'. '+(survey.length?survey.length+' sampling sites. ':'')+'Boundaries from geoBoundaries (2020, CC BY 3.0 IGO). '+(water.land.length?'Land and rivers from Natural Earth (1:10m). ':'')+'WGS 84.'+(val('source')?' '+val('source'):'')
+}
 function draw(){
  if(!ready)return
  let ds=uniq(areas.map(a=>a.d)),us=uniq(areas.map(a=>a.u)),vs=areas.filter(a=>a.u&&a!==a.u)
@@ -273,7 +432,8 @@ function draw(){
  let details=uniq(areas.map(a=>a.u||a.d)),sub=ds.length?U.filter(u=>ds.includes(u.d)):D
  let keys=ds.map((f,i)=>[f.n,tint(i)]),subkeys=us.map(f=>[f.n,mid(f)[0]])
  let extras=uniq(theme.map(f=>f.n)),more=[...groups,...extras]
- W=1500;H=Math.max(900,mode===0?details.length*245+56:mode===2?points.length*44+265:0,mode===2?areas.length*45+260:0)
+ if(mode===1)more=extras
+ W=1500;H=mode===1?1000:Math.max(900,mode===0?details.length*245+56:mode===2?points.length*44+265:0,mode===2?areas.length*45+260:0)
  let extra=on(3)&&more.length?Math.ceil(more.length/4)*32+12:0
  $('crumbs').replaceChildren()
  view=mode===3?singleView():null
@@ -289,15 +449,7 @@ function draw(){
  let fs=(a.u?V:U).filter(f=>f.parent===a.id),which=a.u?local:mid
  let leg=fs.filter(f=>areas.includes(f)).map(f=>[f.n,which(f)[0]])
  panel(990,18+i*height/details.length,492,height/details.length,`c${i+1}   ${a.n}`,fs.length?fs:[a],fs.length?which:base,leg.length?leg:[[a.u?'Upazila':'District',tint(ds.indexOf(a.d))]],true,true)})
- }else if(mode===1){
- let {X,Y}=panel(18,128,445,height-220,'a   Bangladesh',D,base,keys)
- let fs=areas.length?areas:D
- let extent=[...fs,...custom,...points]
- if(custom.length&&!ds.length)extent=[...custom,...points]
- let box=bounds(extent),a=X(box[0])-4,j=Y(box[3])-4,r=X(box[2])+4,t=Y(box[1])+4
- if(on(5)&&(fs!==D||custom.length)){rect(a,j,r-a,t-j,'none','#163532',2.5);line(r,j,555,18);line(r,t,555,18+height)}
- panel(555,18,927,height,'b   '+(custom.length?'Custom study area':fs.length<=3?names(fs):'Study area'),fs,()=>['#ccece1','#106c58',2.4],[],false,true,extent)
- }else{
+  }else if(mode===1){linkedFigure()}else{
  panel(18,18,795,height,'Bangladesh',D,base,[['Surveyed district','#f8e6b6'],['Other district','#f0f1ee']],false,true)
  // Make all surveyed districts use one colour in the index.
  let x=858;text(x,68,'Site index',35,'start',true);line(x,90,1465,90)
@@ -311,16 +463,17 @@ function draw(){
  text(x,height-44,'Coordinate extent',21,'start',true)
  let [l,b,r,t]=bounds(points.length?points:areas.length?areas:D);text(x,height-13,`${b.toFixed(3)}–${t.toFixed(3)}°N     ${l.toFixed(3)}–${r.toFixed(3)}°E`,20)
  }
- if(on(3))more.forEach((n,i)=>{let x=36+i%4*366,y=H-9+Math.floor(i/4)*32;if(i<groups.length){marker(x,y-6,i);text(x+19,y,n,Math.min(18,515/n.length))}else key(x,y,n,color(i-groups.length))})
+ if(on(3))more.forEach((n,i)=>{let x=36+i%4*366,y=H-9+Math.floor(i/4)*32;if(mode!==1&&i<groups.length){marker(x,y-6,i);text(x+19,y,n,Math.min(18,515/n.length))}else key(x,y,n,color(mode===1?i:i-groups.length))})
  H+=extra
  text(19,H-13,'WGS 84  •  geoBoundaries BGD 2020 (simplified)  •  CC BY 3.0 IGO',15)
- text(1480,H-13,[view?.level===4?'GeoNames · CC BY 4.0':'',themeName,custom.length?'Custom boundary':'',val('source')].filter(Boolean).join(' · ').slice(0,82),15,'end')
+ text(1480,H-13,[mode===1&&water.land.length?'Natural Earth 1:10m':'',view?.level===4||mode===1&&current().depth===5?'GeoNames · CC BY 4.0':'',themeName,custom.length?'Custom boundary':'',val('source')].filter(Boolean).join(' · ').slice(0,82),15,'end')
  let mm=+val('width')
  svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${mm}mm" height="${mm*H/W}mm" font-family="${val('font')}" fill="#172421"><rect width="100%" height="100%" fill="white"/>${svg}</svg>`
  $('paper').innerHTML=svg;fit()
  $('chips').replaceChildren();areas.forEach(a=>{let b=document.createElement('button');b.style.setProperty('--dot',color(ds.indexOf(a.d)));b.textContent=a.n+'  ×';b.title=uniq([a.u?.n,a.d.n]).join(', ');b.onclick=()=>{example=false;areas=areas.filter(v=>v!==a);draw()};$('chips').append(b)})
  $('count').textContent=[ds,us,vs,points].map((a,i)=>a.length+' '+['district','upazila','union','point'][i]+(a.length===1?'':'s')).join('  ·  ')
  $('caption').textContent=`Study area in ${ds.length&&ds.length<9?names(ds)+', ':''}Bangladesh. `+(us.length&&us.length<=8?'Selected upazilas include '+names(us)+'. ':'')+(vs.length&&vs.length<=10?'Selected unions and local units include '+names(vs)+'. ':'')+(points.length?`${points.length} sampling site${points.length===1?'':'s'}. `:'')+`Boundaries from geoBoundaries gbOpen Bangladesh (2020, simplified, CC BY 3.0 IGO). WGS 84 coordinates with a local equirectangular projection per panel.`+((custom.length||theme.length)?' Additional layers from '+(val('source')||'user-supplied data')+'.':'')
+ if(mode===1)$('caption').textContent=zoomCaption
  if(view?.caption)$('caption').textContent=view.caption
  $('size').textContent=mm+' mm';$('dims').textContent=mm+' × '+(mm*H/W).toFixed(1)+' mm'+($('format').selectedIndex?'  ·  '+pixels()+' × '+Math.round(pixels()*H/W)+' px':'')
 }
@@ -342,7 +495,7 @@ function mapPoints(rows){
  return {x,y,v,u,d,n:n||'Site '+(i+1),g,group:gs.indexOf(g),b:[x,y,x,y]}
  })
  if(!next.length)throw Error('Add at least one coordinate pair.')
- example=false;updateCascade();browse=false;points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=2
+ example=false;updateCascade();browse=false;points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=1
  let missing=points.filter(p=>!p.v).length
  $('msg').textContent=missing?missing+' site(s) without a local match. Verify the coordinates.':''
  $('report').textContent=points.length+(points.length===1?' site mapped':' sites mapped');draw()

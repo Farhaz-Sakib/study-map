@@ -2,7 +2,9 @@
 
 [Open the editor](https://farhaz-sakib.github.io/study-map/)
 
-Single map opens at Bangladesh. Select polygons, index entries or dropdowns to navigate divisions, districts, upazilas or thanas, unions or wards and populated places. Use the trail above the map to go back. The visible map can be exported immediately. Add this area saves the administrative selection for combined maps and the other layouts. Select All added areas to return to the combined view. Toggle Show finer boundaries to reduce detail. Use a current desktop browser. You can also serve this directory with a static HTTP server.
+Linked zoom is the default. The opening example shows Doail and Sarishabari Paurashava in Jamalpur. Choose a place to preview three linked panels or add multiple selections to combine them. Enable Zoom lines to connect the country overview, intermediate context and detailed map. GPS sites are numbered in input order. The opening example has no field measurements.
+
+Single map is also available. Select polygons, index entries or dropdowns to navigate divisions, districts, upazilas or thanas, unions or wards and populated places. Use the trail above the map to go back. The visible map can be exported immediately. Add this area saves the administrative selection for combined maps and the other layouts. Select All added areas to return to the combined view. Toggle Show finer boundaries to reduce detail. Use a current desktop browser. You can also serve this directory with a static HTTP server.
 
 ## Inputs
 
@@ -22,3 +24,8 @@ Shapefile reader: [shpjs 6.2.0](https://github.com/calvinmetcalf/shapefile-js), 
 ## Settlement layer
 
 [GeoNames Bangladesh extract](https://download.geonames.org/export/dump/BD.zip), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The places.gz file contains 48,840 populated places from feature codes PPL, PPLA, PPLA2, PPLA3, PPLA4, PPLC and PPLX matched by point-in-polygon to 4,694 local units. We retained ASCII names, longitude and latitude and grouped them by the simplified local boundaries. Coverage is incomplete and coordinates can be approximate. These are settlement points, not village polygons. Wards occur alongside unions in this dataset. Selection of a settlement highlights it in the single map. Adding an area stores its administrative polygon.
+
+
+## Linked figure basemap
+
+The water.gz file contains cropped [Natural Earth](https://www.naturalearthdata.com/) 1:10m land and river centreline data (public domain). Major rivers are generalized and do not indicate surveyed banks or local drainage. Detailed outlines use the simplified administrative data described above.
