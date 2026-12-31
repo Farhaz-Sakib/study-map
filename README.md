@@ -2,7 +2,7 @@
 
 [Open the editor](https://farhaz-sakib.github.io/study-map/)
 
-Choose Panels, Locator or Site index. Choose a division, then optionally a district, upazila or thana, and union or ward. Click Add this area at any level. The first selection replaces the example. Repeat to combine areas. Use a current desktop browser. You can also serve this directory with a static HTTP server.
+Single map opens at Bangladesh. Select polygons, index entries or dropdowns to navigate divisions, districts, upazilas or thanas, unions or wards and populated places. Use the trail above the map to go back. The visible map can be exported immediately. Add this area saves the administrative selection for combined maps and the other layouts. Select All added areas to return to the combined view. Toggle Show finer boundaries to reduce detail. Use a current desktop browser. You can also serve this directory with a static HTTP server.
 
 ## Inputs
 
@@ -17,3 +17,8 @@ Choose Panels, Locator or Site index. Choose a division, then optionally a distr
 Use SVG for editing labels or crowded layouts. Palettes repeat for large category counts. Exports use panel-specific equirectangular projections and are not georeferenced GIS files.
 
 Shapefile reader: [shpjs 6.2.0](https://github.com/calvinmetcalf/shapefile-js), MIT (LICENSE-shp.txt).
+
+
+## Settlement layer
+
+[GeoNames Bangladesh extract](https://download.geonames.org/export/dump/BD.zip), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The places.gz file contains 48,840 populated places from feature codes PPL, PPLA, PPLA2, PPLA3, PPLA4, PPLC and PPLX matched by point-in-polygon to 4,694 local units. We retained ASCII names, longitude and latitude and grouped them by the simplified local boundaries. Coverage is incomplete and coordinates can be approximate. These are settlement points, not village polygons. Wards occur alongside unions in this dataset. Selection of a settlement highlights it in the single map. Adding an area stores its administrative polygon.

@@ -1,10 +1,10 @@
 'use strict'
 const $=id=>document.getElementById(id), val=id=>$(id).value, uniq=a=>[...new Set(a.filter(Boolean))], esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-let D,U,V,areas=[],points=[],mode=0,z=1,ready=false,W=1500,H=900,svg='',custom=[],theme=[],themeName='',fileName=''
+let D,U,V,areas=[],points=[],mode=3,z=1,ready=false,W=1500,H=900,svg='',custom=[],theme=[],themeName='',fileName=''
 const divisions={'Barishal':[2,3,4,22,50,51],'Chattogram':[1,6,7,8,10,11,15,25,30,47,54],'Dhaka':[12,14,17,18,27,32,34,37,41,42,52,57,62],'Khulna':[0,9,21,23,26,29,33,36,40,56],'Mymensingh':[20,38,45,58],'Rajshahi':[5,24,39,43,44,48,53,59],'Rangpur':[13,16,28,31,46,49,55,63],'Sylhet':[19,35,60,61]}
-const options=['North arrow','Scale bar','Coordinate grid','Legend','Site numbers','Zoom lines']
+const options=['North arrow','Scale bar','Coordinate grid','Legend','Site numbers','Zoom lines','Place labels','Show finer boundaries']
 $('checks').innerHTML=options.map((s,i)=>`<label><input type="checkbox" checked id="o${i}">${s}</label>`).join('')
-const on=i=>$('o'+i).checked, buttons=[...document.querySelectorAll('nav button')]
+const on=i=>$('o'+i).checked, buttons=[...document.querySelectorAll('nav button:not(#single)'),$('single')]
 const palettes=[['#1a9abe','#e3665e','#e5a025','#8666b1','#339d7e','#b36188'],['#138269','#a99835','#33788f','#789c55','#b97d43'],['#434343','#888888','#686868','#aaa']]
 function color(i){let p=palettes[$('palette').selectedIndex];return p[i%p.length]}
 const names=a=>a.map(f=>f.n).join(', ')
@@ -13,10 +13,11 @@ async function boot(){
  ;['Barishal','Bogura','Brahmanbaria','Chattogram','Cumilla','Jashore','Chapainawabganj'].forEach((n,i)=>{let f=D[[3,5,6,8,10,21,44][i]];f.old=f.n;f.n=n})
  D.forEach(d=>{d.d=d;d.div=Object.keys(divisions).find(n=>divisions[n].includes(d.id))})
  U.forEach(u=>{u.u=u;u.d=D[u.parent]});V.forEach(v=>{v.u=U[v.parent];v.d=v.u.d})
- ready=true;updateCascade();areas=[259,2490,3510,3340,4256].map(i=>V[i]);draw();$('export').disabled=false
+ try{let res=await fetch('places.gz');places=await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).json()}catch{ $('msg').textContent='Settlement points unavailable.' }
+ ready=true;updateCascade();draw();$('export').disabled=false
 }
-const fields=[0,1,2,3].map(i=>$('region'+i))
-let example=true
+const fields=[0,1,2,3,4].map(i=>$('region'+i))
+let example=false
 function updateCascade(index=-1,open=false){
  for(let i=index+1;i<fields.length;i++){
   let el=fields[i]
@@ -26,30 +27,30 @@ function updateCascade(index=-1,open=false){
   el.parentElement.hidden=true
  }
  let i=index+1
- if(i===0||i<4&&fields[index].selectedIndex>0){
-  let list=i===0?Object.keys(divisions).map(n=>({id:n,n})):i===1?D.filter(d=>d.div===fields[0].value):[U,V][i-2].filter(a=>a.parent===Number(fields[index].value))
+ if(i===0||i<5&&fields[index].selectedIndex>0){
+  let list=i===4?(places[fields[3].value]||[]).map(([n],id)=>({n,id})):i===0?Object.keys(divisions).map(n=>({id:n,n})):i===1?D.filter(d=>d.div===fields[0].value):[U,V][i-2].filter(a=>a.parent===Number(fields[index].value))
   let next=fields[i]
   list.sort((a,b)=>a.n.localeCompare(b.n)).forEach(a=>next.add(new Option(a.n,String(a.id))))
   next.disabled=!list.length
-  next.parentElement.hidden=false
+  next.parentElement.hidden=!list.length
   if(open&&list.length){
    next.focus()
    try{next.showPicker?.()}catch{}
   }
  }
  $('addArea').disabled=!fields[0].selectedIndex
- $('areaHint').textContent=example?'Your first area will replace the sample map.':'Stop at any level. Add more areas to combine them.'
+ $('areaHint').textContent=fields[3].selectedIndex>0?'Settlements are approximate points. Add this area saves the union or ward.':'Select a place on the map or use the menus. Add areas to view them together.'
 }
-fields.forEach((el,i)=>el.onchange=()=>updateCascade(i,true))
+fields.forEach((el,i)=>el.onchange=()=>{browse=true;mode=3;z=1;updateCascade(i,true);draw()})
 function addAreas(list){
  let before=example?[]:areas
- areas=uniq(before.concat(list))
+ areas=uniq(before.concat(list));browse=areas.length===1&&current().v===areas[0]
  example=false
  draw()
  $('areaHint').textContent=areas.length===before.length?'Already selected. Choose another area.':'Area added. Choose another area to combine them.'
 }
 $('addArea').onclick=()=>{
- let i=fields.findLastIndex(f=>f.selectedIndex>0)
+ let i=Math.min(3,fields.findLastIndex(f=>f.selectedIndex>0))
  if(i<0)return
  let value=fields[i].value
  addAreas(i?[[D,U,V][i-1][Number(value)]]:divisions[value].map(id=>D[id]))
@@ -67,11 +68,11 @@ function search(){
 $('search').oninput=$('search').onfocus=search
 $('level').onchange=()=>{$('search').value='';$('search').focus();search()}
 document.addEventListener('click',e=>{if(!['level','search'].includes(e.target.id))$('choices').replaceChildren()})
-function clearAll(){if(!ready)return;example=false;updateCascade();$('search').value='';areas=[];points=[];custom=[];theme=[];fileName=themeName='';for(let k of ['file','csv','source','gps'])$(k).value='';for(let k of ['report','data','msg'])$(k).textContent='';draw()}
+function clearAll(){if(!ready)return;browse=true;example=false;updateCascade();$('search').value='';areas=[];points=[];custom=[];theme=[];fileName=themeName='';for(let k of ['file','csv','source','gps'])$(k).value='';for(let k of ['report','data','msg'])$(k).textContent='';draw()}
 $('clear').onclick=clearAll;$('reset').onclick=()=>location.reload()
-buttons.forEach((b,i)=>b.onclick=()=>{mode=i;z=1;draw()})
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;z=1;if(i===3&&!areas.length&&!custom.length)browse=true;draw()})
 for(let id of ['checks','font','palette','width','format','source'])$(id).oninput=()=>draw()
-function fit(){let s=$('stage'),pad=innerWidth<=780?24:52;$('paper').style.width=Math.max(100,Math.min(s.clientWidth-pad,(s.clientHeight-pad)*W/H))*z+'px';$('zoom').textContent=Math.round(z*100)+'%'}
+function fit(){let s=$('stage'),pad=innerWidth<=780?12:28;$('paper').style.width=Math.max(100,Math.min(s.clientWidth-pad,(s.clientHeight-pad)*W/H))*z+'px';$('zoom').textContent=Math.round(z*100)+'%'}
 new ResizeObserver(fit).observe($('stage'))
 $('plus').onclick=()=>{z=Math.min(4,z+.25);fit()};$('minus').onclick=()=>{z=Math.max(.5,z-.25);fit()};$('fit').onclick=()=>{z=1;fit()}
 function text(x,y,s,size=19,anchor='start',bold=false,other=''){svg+=`<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" font-weight="${bold?700:400}" ${other}>${esc(s)}</text>`}
@@ -106,6 +107,7 @@ function panel(x,y,w,h,title,fs,style,legend=[],small=false,show=false,extent=fs
  let id='clip'+x+'a'+y
  svg+=`<clipPath id="${id}"><rect x="${left-4}" y="${top-4}" width="${right-left+8}" height="${end-top+8}"/></clipPath><g clip-path="url(#${id})">`
  fs.forEach(f=>path(f,...style(f)))
+ if(mode===3)boundaries(path,X,Y)
  if(show){
  for(let f of theme)if(f.b[2]>=l&&f.b[0]<=r&&f.b[3]>=b&&f.b[1]<=t)path(f,color(f.group),'#536a65',.6,.44)
  for(let f of custom)path(f,'none','#006044',3)
@@ -121,6 +123,145 @@ function panel(x,y,w,h,title,fs,style,legend=[],small=false,show=false,extent=fs
  if(on(3))legend.slice(0,small?Math.floor((h-78)/23):6).forEach(([s,c],i)=>key(x+18,small?y+73+i*23:y+h-bottom-14+i*25,s,c,small?16:19))
  return {X,Y}
 }
+let places=[],browse=true,view=null
+function current(){
+ let depth=fields.findLastIndex(f=>f.selectedIndex>0)+1
+ let [division,d,u,v,p]=fields.map(f=>f.value)
+ return {depth,division,d:D[d],u:U[u],v:V[v],p}
+}
+function drill(i,value){
+ if(i<0){updateCascade();browse=true}
+ else {fields[i].value=String(value);updateCascade(i)}
+ browse=true;mode=3;z=1;draw()
+}
+$('paper').addEventListener('click',e=>{
+ if(mode!==3||!view)return
+ let el=e.target.closest('[data-go]')
+ if(!el)return
+ let item=view.items[Number(el.dataset.go)]
+ if(!item)return
+ if(view.combined){
+  let f=item.f
+  for(let [i,v] of [f.d.div,f.d.id,f.u?.id,f.u&&f!==f.u?f.id:undefined].entries()){
+   if(v==null)break
+   fields[i].value=String(v);updateCascade(i)
+  }
+  browse=true;z=1;draw()
+ }else drill(Math.min(view.depth,4),item.value)
+})
+function anchor(f){
+ if(f.center)return f.center
+ let [l,b,r,t]=f.b,best=-1,result=f.c[0][0][0]
+ for(let j=1;j<24;j++){
+  let y=b+(t-b)*j/24
+  for(let poly of f.c){
+   let xs=[]
+   for(let ring of poly)for(let i=1;i<ring.length;i++){
+    let [a,h]=ring[i-1],[c,k]=ring[i]
+    if((h>y)!=(k>y))xs.push(a+(c-a)*(y-h)/(k-h))
+   }
+   xs.sort((a,b)=>a-b)
+   for(let n=1;n<xs.length;n+=2){
+    let score=(xs[n]-xs[n-1])*(1-Math.abs(j-12)/23)
+    if(score>best){best=score;result=[(xs[n]+xs[n-1])/2,y]}
+   }
+  }
+ }
+ return f.center=result
+}
+function singleView(){
+ let {depth,division,d,u,v,p}=current(),combined=!browse&&(areas.length||custom.length||points.length)
+ let ds=D.filter(f=>f.div===division),us=U.filter(f=>f.d===d),vs=V.filter(f=>f.u===u)
+ let level=Math.min(depth,4),fs=[D,ds,us,vs,v?[v]:[]][level],path=['Bangladesh',division,d?.n,u?.n,v?.n].slice(0,level+1)
+ let list=v?places[v.id]||[]:[]
+ let title=['Divisions','Districts','Upazilas / thanas','Unions / wards','Settlements'][level]
+ let items=level===0?Object.keys(divisions).map(n=>({n,value:n,f:D.filter(a=>a.div===n).sort((a,b)=>area(b)-area(a))[0]})):level===4?list.map(([n,x,y],i)=>({n,x,y,value:i})):fs.map(f=>({f,n:f.n,value:f.id}))
+ function area(f){let [a,b,c,d]=f.b;return (c-a)*(d-b)}
+ let extent=level===2?[d]:level===3?[u]:fs
+ if(combined){
+  path=['Bangladesh','Study area'];title='Selected areas';fs=areas
+  items=areas.map(f=>({f,n:f.n}));extent=[...areas,...points,...custom]
+  ds=uniq(areas.map(f=>f.d));us=uniq(areas.map(f=>f.u));vs=areas.filter(f=>f.u&&f!==f.u)
+  level=5
+ }
+ items.sort((a,b)=>a.n.localeCompare(b.n,undefined,{numeric:true}))
+ let outlines=level===0?[D,[],[]]:level===1?[ds,[],[]]:level===2?[[d],us,[]]:level===3?[[d],[u],vs]:level===4?[[v.d],[v.u],[v]]:[ds,us,vs]
+ if(on(7)&&level>0&&level!==4){
+  if(level===1)outlines[1]=U.filter(f=>ds.includes(f.d))
+  if(level===5)outlines[1]=uniq([...us,...U.filter(f=>areas.includes(f.d))])
+  if(level<=2||level===5)outlines[2]=uniq([...vs,...V.filter(f=>outlines[1].includes(f.u)&&(level!==5||areas.includes(f.d)||areas.includes(f.u)))])
+ }
+ let colors=['#99d8c4','#f8cb95','#a8cce7','#e9aca1','#babbdf','#ebda88','#8cc8cb','#c3d799']
+ if($('palette').selectedIndex)colors=palettes[$('palette').selectedIndex]
+ function index(f){return items.findIndex(t=>level===0?t.n===f.div:t.f===f)}
+ function fill(i){return colors[i%colors.length]}
+ let style=f=>[level===4?'#d6efe4':fill(index(f)),'#335f5a',level===0?1.3:2,$('palette').selectedIndex?.6:1]
+ let bar=$('crumbs');bar.replaceChildren()
+ path.forEach((s,i)=>{
+  if(i)bar.append(' › ')
+  let a=document.createElement('button');a.textContent=s
+  a.onclick=()=>{if(combined&&i)return;drill(i-1,fields[i-1]?.value)}
+  bar.append(a)
+ })
+ if(areas.length&&browse&&!(areas.length===1&&v===areas[0])){
+ let a=document.createElement('button');a.textContent='All added areas';a.className='all';a.onclick=()=>{browse=false;draw()};bar.append(a)}
+ let selectedPlace=level===4&&list[p]?list[p][0]:null
+ let caption=combined?'':path.join(' › ')+'. '+(selectedPlace?'Highlighted settlement: '+selectedPlace+'. ':'')+(level===4?(list.length?'Settlement locations from GeoNames (CC BY 4.0). ':'No settlement points available. '):title+' shown. ')+'Boundaries from geoBoundaries gbOpen Bangladesh (2020, simplified, CC BY 3.0 IGO). WGS 84.'
+ return {outlines,fs,style,extent,level,depth,ds,us,vs,items,fill,index,path,caption,title,combined,v,u,d,p,list}
+}
+function singleMap(height){
+ let {fs,style,extent,level,items,fill,path,title,ds,us,vs,u,d,v,p,list}=view
+ let side=on(3)?420:0
+ let heading=path.slice(-2).join('   /   ')
+ let {X,Y}=panel(18,18,1464-side,height,heading,fs,style,[],false,true,extent)
+ if(!side)return
+ let left=1090
+ text(left,57,title,32,'start',true)
+ line(left,80,1470,80)
+ let step=Math.min(59,(height-227)/Math.max(items.length,1))
+ if(!items.length)text(left,130,level===4?'No settlement data available.':'No smaller areas available.',21)
+ items.forEach((item,i)=>{
+  let y=90+step*(i+.5),size=Math.min(25,step*.76,525/item.n.length)
+  svg+=`<g data-go="${i}"><rect x="${left}" y="${y-step/2}" width="380" height="${step}" fill="transparent"/>`
+  if(level===4)svg+=`<circle cx="${left+15}" cy="${y}" r="${Math.min(11,step*.33)}" fill="${p===String(item.value)?'#c44b25':'#126c63'}"/>`
+  else rect(left,y-Math.min(12,step*.35),30,Math.min(24,step*.7),fill(i),'#425f58',1)
+  text(left+44,y+size*.34,(i+1)+'. '+item.n,size,'start',level===4&&p===String(item.value))
+  svg+='</g>'
+ })
+ line(left,height-113,1470,height-113)
+ let keys=[['District','#143e3a',4.7],['Upazila / thana','#396e74',2.8],['Union / ward','#8a5743',1.8]]
+ keys.filter((k,i)=>view.outlines[i].length).forEach(([n,c,w],i)=>{
+  let y=height-82+34*i;line(left,y,1140,y,c,w);text(1154,y+7,n,21)})
+}
+function boundaries(path,X,Y){
+ let {level,ds,us,vs,d,u,v,items,index,combined,p}=view
+ let groups=view.outlines
+ for(let i=2;i>=0;i--)for(let f of groups[i]){
+  let pos=index(f)
+  if(pos>=0)svg+=`<g data-go="${pos}">`
+  if(pos<0)svg+='<g pointer-events="none">';path(f,'transparent',['#143e3a','#396e74','#8a5743'][i],level===0?1.4:level===1?[4.7,1.8,.55][i]:[4.7,2.8,1.35][i])
+  svg+='</g>'
+ }
+ let occupied=[]
+ items.forEach((item,i)=>{
+  let point=level===4,[lon,lat]=point?[item.x,item.y]:anchor(item.f),x=X(lon),y=Y(lat)
+  let active=point&&p===String(item.value)
+  let size=point?20:level===0?27:24
+  let label=point||items.length>10?String(i+1):item.n
+  let w=label.length*size*.54+8
+  if(!point&&w>(item.f.b[2]-item.f.b[0])*(X(1)-X(0))*.96&&level!==0){label=String(i+1);w=34}
+  let a=x,b=y+(point?-13:7)
+  for(let n of [0,-27,27,-54,54]){
+   if(!occupied.some(([x0,y0,w0])=>Math.abs(a-x0)<(w+w0)/2&&Math.abs(b+n-y0)<size)){b+=n;break}
+  }
+  occupied.push([a,b,w])
+  svg+=`<g data-go="${i}"><title>${esc(item.n)}</title>`
+  if(point)svg+=`<circle cx="${x}" cy="${y}" r="${active?12:7}" fill="${active?'#c44b25':'#126c63'}" stroke="white" stroke-width="2"/>`
+  if(Math.abs(b-y)>20)line(x,y,a,b-6)
+  if(on(6))text(a,b,active?item.n:on(3)?label:item.n,size,'middle',true,'stroke="white" stroke-width="5" paint-order="stroke"')
+  svg+='</g>'
+ })
+}
 function draw(){
  if(!ready)return
  let ds=uniq(areas.map(a=>a.d)),us=uniq(areas.map(a=>a.u)),vs=areas.filter(a=>a.u&&a!==a.u)
@@ -134,9 +275,13 @@ function draw(){
  let extras=uniq(theme.map(f=>f.n)),more=[...groups,...extras]
  W=1500;H=Math.max(900,mode===0?details.length*245+56:mode===2?points.length*44+265:0,mode===2?areas.length*45+260:0)
  let extra=on(3)&&more.length?Math.ceil(more.length/4)*32+12:0
+ $('crumbs').replaceChildren()
+ view=mode===3?singleView():null
+ if(view)H=Math.max(990,view.items.length*22+300)
  let height=H-58
  svg='';buttons.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i))
- if(mode===0){
+ if(mode===3)singleMap(height)
+ else if(mode===0){
  panel(18,18,474,height,'a   Bangladesh',D,base,keys)
  panel(504,18,474,height,'b   Study upazilas',sub,mid,subkeys,false,true)
  if(!details.length)panel(990,18,492,height,'c   Study area',D,base,[],false,true)
@@ -169,13 +314,14 @@ function draw(){
  if(on(3))more.forEach((n,i)=>{let x=36+i%4*366,y=H-9+Math.floor(i/4)*32;if(i<groups.length){marker(x,y-6,i);text(x+19,y,n,Math.min(18,515/n.length))}else key(x,y,n,color(i-groups.length))})
  H+=extra
  text(19,H-13,'WGS 84  •  geoBoundaries BGD 2020 (simplified)  •  CC BY 3.0 IGO',15)
- text(1480,H-13,[themeName,custom.length?'Custom boundary':'',val('source')].filter(Boolean).join(' · ').slice(0,82),15,'end')
+ text(1480,H-13,[view?.level===4?'GeoNames · CC BY 4.0':'',themeName,custom.length?'Custom boundary':'',val('source')].filter(Boolean).join(' · ').slice(0,82),15,'end')
  let mm=+val('width')
  svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${mm}mm" height="${mm*H/W}mm" font-family="${val('font')}" fill="#172421"><rect width="100%" height="100%" fill="white"/>${svg}</svg>`
  $('paper').innerHTML=svg;fit()
  $('chips').replaceChildren();areas.forEach(a=>{let b=document.createElement('button');b.style.setProperty('--dot',color(ds.indexOf(a.d)));b.textContent=a.n+'  ×';b.title=uniq([a.u?.n,a.d.n]).join(', ');b.onclick=()=>{example=false;areas=areas.filter(v=>v!==a);draw()};$('chips').append(b)})
  $('count').textContent=[ds,us,vs,points].map((a,i)=>a.length+' '+['district','upazila','union','point'][i]+(a.length===1?'':'s')).join('  ·  ')
  $('caption').textContent=`Study area in ${ds.length&&ds.length<9?names(ds)+', ':''}Bangladesh. `+(us.length&&us.length<=8?'Selected upazilas include '+names(us)+'. ':'')+(vs.length&&vs.length<=10?'Selected unions and local units include '+names(vs)+'. ':'')+(points.length?`${points.length} sampling site${points.length===1?'':'s'}. `:'')+`Boundaries from geoBoundaries gbOpen Bangladesh (2020, simplified, CC BY 3.0 IGO). WGS 84 coordinates with a local equirectangular projection per panel.`+((custom.length||theme.length)?' Additional layers from '+(val('source')||'user-supplied data')+'.':'')
+ if(view?.caption)$('caption').textContent=view.caption
  $('size').textContent=mm+' mm';$('dims').textContent=mm+' × '+(mm*H/W).toFixed(1)+' mm'+($('format').selectedIndex?'  ·  '+pixels()+' × '+Math.round(pixels()*H/W)+' px':'')
 }
 function inside([x,y],a){let hit=false;for(let i=0,j=a.length-1;i<a.length;j=i++){
@@ -196,7 +342,7 @@ function mapPoints(rows){
  return {x,y,v,u,d,n:n||'Site '+(i+1),g,group:gs.indexOf(g),b:[x,y,x,y]}
  })
  if(!next.length)throw Error('Add at least one coordinate pair.')
- example=false;updateCascade();points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=2
+ example=false;updateCascade();browse=false;points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=2
  let missing=points.filter(p=>!p.v).length
  $('msg').textContent=missing?missing+' site(s) without a local match. Verify the coordinates.':''
  $('report').textContent=points.length+(points.length===1?' site mapped':' sites mapped');draw()
@@ -234,7 +380,7 @@ $('file').onchange=async e=>{
  if(rows.length)mapPoints(rows)
  if(polys.length){
  if($('layer').selectedIndex){theme=polys;themeName=val('layer')}
- else{example=false;updateCascade();custom=polys;areas=[];mode=1;fileName=file.name}
+ else{example=false;updateCascade();browse=false;custom=polys;areas=[];mode=1;fileName=file.name}
  }
  $('data').textContent=[fileName,themeName].filter(Boolean).join(' · ')||file.name
  if(!rows.length)$('msg').textContent=''
