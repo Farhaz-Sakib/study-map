@@ -1,0 +1,236 @@
+'use strict'
+const $=id=>document.getElementById(id), val=id=>$(id).value, uniq=a=>[...new Set(a.filter(Boolean))], esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+let D,U,V,areas=[],points=[],mode=0,z=1,ready=false,W=1500,H=900,svg='',custom=[],theme=[],themeName='',fileName=''
+const divisions={'Barishal':[2,3,4,22,50,51],'Chattogram':[1,6,7,8,10,11,15,25,30,47,54],'Dhaka':[12,14,17,18,27,32,34,37,41,42,52,57,62],'Khulna':[0,9,21,23,26,29,33,36,40,56],'Mymensingh':[20,38,45,58],'Rajshahi':[5,24,39,43,44,48,53,59],'Rangpur':[13,16,28,31,46,49,55,63],'Sylhet':[19,35,60,61]}
+const options=['North arrow','Scale bar','Coordinate grid','Legend','Site numbers','Zoom lines']
+$('checks').innerHTML=options.map((s,i)=>`<label><input type="checkbox" checked id="o${i}">${s}</label>`).join('')
+const on=i=>$('o'+i).checked, buttons=[...document.querySelectorAll('nav button')]
+const palettes=[['#1a9abe','#e3665e','#e5a025','#8666b1','#339d7e','#b36188'],['#138269','#a99835','#33788f','#789c55','#b97d43'],['#434343','#888888','#686868','#aaa']]
+function color(i){let p=palettes[$('palette').selectedIndex];return p[i%p.length]}
+const names=a=>a.map(f=>f.n).join(', ')
+async function boot(){
+ ;[D,U,V]=await Promise.all([2,3,4].map(async i=>{let r=await fetch(i+'.gz');if(!r.ok)throw Error();let b=await r.blob();return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).json()}))
+ ;['Barishal','Bogura','Brahmanbaria','Chattogram','Cumilla','Jashore','Chapainawabganj'].forEach((n,i)=>{let f=D[[3,5,6,8,10,21,44][i]];f.old=f.n;f.n=n})
+ D.forEach(d=>{d.d=d;d.div=Object.keys(divisions).find(n=>divisions[n].includes(d.id))})
+ U.forEach(u=>{u.u=u;u.d=D[u.parent]});V.forEach(v=>{v.u=U[v.parent];v.d=v.u.d})
+ ready=true;areas=[259,2490,3510,3340,4256].map(i=>V[i]);draw();$('export').disabled=false
+}
+function search(){
+ if(!ready)return
+ let level=$('level').selectedIndex, q=val('search').trim().toLowerCase(),list=[Object.keys(divisions).map(n=>({n})),D,U,V][level]
+ $('choices').replaceChildren()
+ for(let a of list.filter(a=>[a.n,a.d?.old,a.d?.n,a.u?.n].join(' ').toLowerCase().includes(q)).slice(0,40)){
+ let b=document.createElement('button');b.textContent=uniq([a.n,a.u?.n,a.d?.n]).join(' · ')
+ b.onclick=()=>{areas=uniq(areas.concat(level?[a]:divisions[a.n].map(i=>D[i])));$('search').value='';$('choices').replaceChildren();draw()}
+ $('choices').append(b)}
+ if(!$('choices').children.length)$('choices').textContent='No matching area'
+}
+$('search').oninput=$('search').onfocus=search
+$('level').onchange=()=>{$('search').value='';$('search').focus();search()}
+document.addEventListener('click',e=>{if(!['level','search'].includes(e.target.id))$('choices').replaceChildren()})
+function clearAll(){areas=[];points=[];custom=[];theme=[];fileName=themeName='';for(let k of ['file','csv','source','gps'])$(k).value='';for(let k of ['report','data','msg'])$(k).textContent='';draw()}
+$('clear').onclick=clearAll;$('reset').onclick=()=>location.reload()
+buttons.forEach((b,i)=>b.onclick=()=>{mode=i;z=1;draw()})
+for(let id of ['checks','font','palette','width','format','source'])$(id).oninput=()=>draw()
+function fit(){let s=$('stage'),pad=innerWidth<=780?24:52;$('paper').style.width=Math.max(100,Math.min(s.clientWidth-pad,(s.clientHeight-pad)*W/H))*z+'px';$('zoom').textContent=Math.round(z*100)+'%'}
+new ResizeObserver(fit).observe($('stage'))
+$('plus').onclick=()=>{z=Math.min(4,z+.25);fit()};$('minus').onclick=()=>{z=Math.max(.5,z-.25);fit()};$('fit').onclick=()=>{z=1;fit()}
+function text(x,y,s,size=19,anchor='start',bold=false,other=''){svg+=`<text x="${x}" y="${y}" font-size="${size}" text-anchor="${anchor}" font-weight="${bold?700:400}" ${other}>${esc(s)}</text>`}
+function rect(x,y,w,h,fill='none',stroke='#203332',sw=1.6){svg+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`}
+function line(x,y,X,Y,stroke='#52605d',sw=1){svg+=`<path d="M${x} ${y}L${X} ${Y}" stroke="${stroke}" stroke-width="${sw}"/>`}
+function bounds(fs){return [0,1,2,3].map(i=>fs.reduce((a,f)=>(i<2?Math.min:Math.max)(a,f.b[i]),i<2?Infinity:-Infinity))}
+function nice(x){let s=10**Math.floor(Math.log10(x));return [1,2,2.5,5,10].map(i=>i*s).filter(n=>n<=x).pop()||s}
+function marker(x,y,i){
+ let a=`fill="${color(i)}" stroke="#152f37" stroke-width="1.2"`
+ svg+=i%3===0?`<circle cx="${x}" cy="${y}" r="7" ${a}/>`:`<rect x="${x-6}" y="${y-6}" width="12" height="12" transform="rotate(${i%3===1?0:45} ${x} ${y})" ${a}/>`
+}
+function key(x,y,t,c,size=18){rect(x,y-14,22,15,c,'#566865',.9);text(x+31,y,t,Math.min(size,275/Math.max(1,t.length)*1.7))}
+function panel(x,y,w,h,title,fs,style,legend=[],small=false,show=false,extent=fs){
+ rect(x,y,w,h);text(x+18,y+34,title,Math.min(small?21:25,(w-65)*1.72/title.length),'start',true)
+ let [l,b,r,t]=bounds(extent),cx=(l+r)/2,cy=(b+t)/2,cos=Math.cos(cy*Math.PI/180)
+ let rows=small?0:Math.min(6,legend.length),bottom=on(3)?rows*25:0
+ let left=x+(small?192:38),right=x+w-30,top=y+57,end=y+h-57-bottom
+ let k=Math.min((right-left)/Math.max(.008,(r-l)*cos),(end-top)/Math.max(.008,t-b))*.94
+ let X=a=>(left+right)/2+(a-cx)*k*cos,Y=a=>(top+end)/2-(a-cy)*k
+ if(on(2)){
+ for(let i of [0,1]){
+ let min=i?b:l,max=i?t:r,step=nice((max-min||.02)/(small?1.7:2.7))
+ for(let a=Math.ceil(min/step)*step;a<=max&&step>0;a+=step){
+ let pos=i?Y(a):X(a),label=+a.toFixed(step<.01?4:step<1?2:1)+'°'+(i?'N':'E')
+ if(i){line(left-6,pos,right,pos,'#dae1df');text(left-12,pos,label,13,'middle',false,`transform="rotate(-90 ${left-12} ${pos})"`)}
+ else{line(pos,top,pos,end+4,'#dae1df');text(pos,end+19,label,13,'middle')}
+ }}}
+ function path(f,fill,stroke='#5a6663',sw=1.1,opacity=1){
+ let d=f.c.map(poly=>poly.map(ring=>'M'+ring.map(([a,b])=>X(a).toFixed(1)+','+Y(b).toFixed(1)).join('L')+'Z').join('')).join('')
+ svg+=`<path d="${d}" fill-rule="evenodd" fill="${fill}" fill-opacity="${opacity}" stroke="${stroke}" stroke-width="${sw}" stroke-linejoin="round"><title>${esc(f.n)}</title></path>`
+ }
+ let id='clip'+x+'a'+y
+ svg+=`<clipPath id="${id}"><rect x="${left-4}" y="${top-4}" width="${right-left+8}" height="${end-top+8}"/></clipPath><g clip-path="url(#${id})">`
+ fs.forEach(f=>path(f,...style(f)))
+ if(show){
+ for(let f of theme)if(f.b[2]>=l&&f.b[0]<=r&&f.b[3]>=b&&f.b[1]<=t)path(f,color(f.group),'#536a65',.6,.44)
+ for(let f of custom)path(f,'none','#006044',3)
+ points.forEach((p,i)=>{let a=X(p.x),b=Y(p.y);marker(a,b,p.group);if(on(4))text(a+(a>right-30?-11:11),b+5,i+1,17,a>right-30?'end':'start',true,'stroke="white" stroke-width="4" paint-order="stroke"')})
+ }
+ svg+='</g>'
+ if(on(0)){
+ let a=x+w-27,j=y+25;text(a,j,'N',16,'middle',true);svg+=`<path d="M${a} ${j+4}l-10 33 10-9 10 9Z" fill="#152221"/><path d="M${a} ${j+8}v18l7 8Z" fill="white"/>`}
+ if(on(1)){
+ let km=nice((right-left)*.35*111.195/k),len=km*k/111.195,a=small?x+18:x+w-85-len,j=y+h-20
+ rect(a,j,len,8,'white');rect(a,j,len/2,8,'#162321');text(a-6,j+9,'0',14,'end');text(a+len+6,j+9,+km.toPrecision(3)+' km',15)}
+ if(!small&&legend.length>6)legend=[['Selected areas',legend[0][1]]]
+ if(on(3))legend.slice(0,small?Math.floor((h-78)/23):6).forEach(([s,c],i)=>key(x+18,small?y+73+i*23:y+h-bottom-14+i*25,s,c,small?16:19))
+ return {X,Y}
+}
+function draw(){
+ if(!ready)return
+ let ds=uniq(areas.map(a=>a.d)),us=uniq(areas.map(a=>a.u)),vs=areas.filter(a=>a.u&&a!==a.u)
+ let groups=uniq(points.map(p=>p.g)),tints=['#bde4f1','#fac3bb','#ffe7ad','#dccce9','#c4e3ce']
+ let tint=i=>$('palette').selectedIndex===0?tints[i%5]:color(i)+'55'
+ let base=f=>[ds.includes(f)?mode===2?"#f8e6b6":tint(ds.indexOf(f)):'#f0f1ee']
+ let mid=f=>[us.includes(f)?color(ds.indexOf(f.d)):tint(ds.indexOf(f.d))]
+ let local=f=>[vs.includes(f)?color(ds.indexOf(f.d)+3*vs.filter(v=>v.u===f.u).indexOf(f)):tint(ds.indexOf(f.d))]
+ let details=us.length?us:ds,sub=ds.length?U.filter(u=>ds.includes(u.d)):D
+ let keys=ds.map((f,i)=>[f.n,tint(i)]),subkeys=us.map(f=>[f.n,mid(f)[0]])
+ let extras=uniq(theme.map(f=>f.n)),more=[...groups,...extras]
+ W=1500;H=Math.max(900,mode===0?details.length*245+56:mode===2?points.length*44+265:0,mode===2?areas.length*45+260:0)
+ let extra=on(3)&&more.length?Math.ceil(more.length/4)*32+12:0
+ let height=H-58
+ svg='';buttons.forEach((b,i)=>b.setAttribute('aria-pressed',mode===i))
+ if(mode===0){
+ panel(18,18,474,height,'a   Bangladesh',D,base,keys)
+ panel(504,18,474,height,'b   Study upazilas',sub,mid,subkeys,false,true)
+ if(!details.length)panel(990,18,492,height,'c   Study area',D,base,[],false,true)
+ details.forEach((a,i)=>{
+ let fs=(a.u?V:U).filter(f=>f.parent===a.id),which=a.u?local:mid
+ let leg=fs.filter(f=>areas.includes(f)).map(f=>[f.n,which(f)[0]])
+ panel(990,18+i*height/details.length,492,height/details.length,`c${i+1}   ${a.n}`,fs.length?fs:[a],fs.length?which:base,leg.length?leg:[[a.u?'Upazila':'District',tint(ds.indexOf(a.d))]],true,true)})
+ }else if(mode===1){
+ let {X,Y}=panel(18,128,445,height-220,'a   Bangladesh',D,base,keys)
+ let fs=areas.length?areas:D
+ let extent=[...fs,...custom,...points]
+ if(custom.length&&!ds.length)extent=[...custom,...points]
+ let box=bounds(extent),a=X(box[0])-4,j=Y(box[3])-4,r=X(box[2])+4,t=Y(box[1])+4
+ if(on(5)&&(fs!==D||custom.length)){rect(a,j,r-a,t-j,'none','#163532',2.5);line(r,j,555,18);line(r,t,555,18+height)}
+ panel(555,18,927,height,'b   '+(custom.length?'Custom study area':fs.length<=3?names(fs):'Study area'),fs,()=>['#ccece1','#106c58',2.4],[],false,true,extent)
+ }else{
+ panel(18,18,795,height,'Bangladesh',D,base,[['Surveyed district','#f8e6b6'],['Other district','#f0f1ee']],false,true)
+ // Make all surveyed districts use one colour in the index.
+ let x=858;text(x,68,'Site index',35,'start',true);line(x,90,1465,90)
+ let list=points.length?points:areas
+ if(!list.length)text(x,145,'Add sampling points or areas to begin.',22)
+ list.forEach((p,i)=>{
+ let y=132+i*Math.min(58,(height-190)/list.length)
+ text(x,y,(i+1)+'. '+p.n,Math.min(22,850/(p.n.length+4)),'start',true)
+ text(x+43,y+20,points.length?uniq([p.v?.n,p.u?.n,p.d?.n]).join(', ')+'   '+p.y.toFixed(4)+'°N  '+p.x.toFixed(4)+'°E':uniq([p.u?.n,p.d?.n,p.d.div]).join(' · '),16)
+ if(points.length)marker(1438,y,p.group);else rect(1425,y-15,22,16,'#f8e6b6')})
+ text(x,height-44,'Coordinate extent',21,'start',true)
+ let [l,b,r,t]=bounds(points.length?points:areas.length?areas:D);text(x,height-13,`${b.toFixed(3)}–${t.toFixed(3)}°N     ${l.toFixed(3)}–${r.toFixed(3)}°E`,20)
+ }
+ if(on(3))more.forEach((n,i)=>{let x=36+i%4*366,y=H-9+Math.floor(i/4)*32;if(i<groups.length){marker(x,y-6,i);text(x+19,y,n,Math.min(18,515/n.length))}else key(x,y,n,color(i-groups.length))})
+ H+=extra
+ text(19,H-13,'WGS 84  •  geoBoundaries BGD 2020 (simplified)  •  CC BY 3.0 IGO',15)
+ text(1480,H-13,[themeName,custom.length?'Custom boundary':'',val('source')].filter(Boolean).join(' · ').slice(0,82),15,'end')
+ let mm=+val('width')
+ svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${mm}mm" height="${mm*H/W}mm" font-family="${val('font')}" fill="#172421"><rect width="100%" height="100%" fill="white"/>${svg}</svg>`
+ $('paper').innerHTML=svg;fit()
+ $('chips').replaceChildren();areas.forEach(a=>{let b=document.createElement('button');b.style.setProperty('--dot',color(ds.indexOf(a.d)));b.textContent=a.n+'  ×';b.title=uniq([a.u?.n,a.d.n]).join(', ');b.onclick=()=>{areas=areas.filter(v=>v!==a);draw()};$('chips').append(b)})
+ $('count').textContent=[ds,us,vs,points].map((a,i)=>a.length+' '+['district','upazila','union','point'][i]+(a.length===1?'':'s')).join('  ·  ')
+ $('caption').textContent=`Study area in ${ds.length&&ds.length<9?names(ds)+', ':''}Bangladesh. `+(us.length&&us.length<=8?'Selected upazilas include '+names(us)+'. ':'')+(vs.length&&vs.length<=10?'Selected unions and local units include '+names(vs)+'. ':'')+(points.length?`${points.length} sampling site${points.length===1?'':'s'}. `:'')+`Boundaries from geoBoundaries gbOpen Bangladesh (2020, simplified, CC BY 3.0 IGO). WGS 84 coordinates with a local equirectangular projection per panel.`+((custom.length||theme.length)?' Additional layers from '+(val('source')||'user-supplied data')+'.':'')
+ $('size').textContent=mm+' mm';$('dims').textContent=mm+' × '+(mm*H/W).toFixed(1)+' mm'+($('format').selectedIndex?'  ·  '+pixels()+' × '+Math.round(pixels()*H/W)+' px':'')
+}
+function inside([x,y],a){let hit=false;for(let i=0,j=a.length-1;i<a.length;j=i++){
+ let [u,v]=a[i],[w,t]=a[j];if((v>y)!=(t>y)&&x<(w-u)*(y-v)/(t-v)+u)hit=!hit}return hit}
+function locate(fs,x,y){return fs.find(({b,c})=>x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]&&c.some(poly=>inside([x,y],poly[0])&&!poly.slice(1).some(r=>inside([x,y],r))))}
+function coord(s){
+ let a=s.trim().replace(/[°º′’'″"NEn e]+/g,' ').trim().split(/\s+/).map(Number)
+ if(a.length>3||a.some((v,i)=>!Number.isFinite(v)||v<0||i&&v>=60))return NaN
+ return a[0]+(a[1]||0)/60+(a[2]||0)/3600
+}
+function mapPoints(rows){
+ let gs=[]
+ let next=rows.map(([lat,lon,n,g],i)=>{
+ let x=coord(String(lon)),y=coord(String(lat))
+ if(!(x>=87&&x<=93&&y>=20&&y<=27))throw Error('Check latitude and longitude in data row '+(i+1))
+ let v=locate(V,x,y),u=v?.u||locate(U,x,y),d=u?.d||locate(D,x,y)
+ g=g||'Sampling sites';if(!gs.includes(g))gs.push(g)
+ return {x,y,v,u,d,n:n||'Site '+(i+1),g,group:gs.indexOf(g),b:[x,y,x,y]}
+ })
+ if(!next.length)throw Error('Add at least one coordinate pair.')
+ points=next;areas=uniq(points.map(p=>p.v||p.u||p.d));mode=2
+ let missing=points.filter(p=>!p.v).length
+ $('msg').textContent=missing?missing+' site(s) without a local match. Verify the coordinates.':''
+ $('report').textContent=points.length+(points.length===1?' site mapped':' sites mapped');draw()
+}
+function fail(e){$('msg').textContent=e.message;$('msg').scrollIntoView({block:'nearest'})}
+$('apply').onclick=()=>{try{
+ let rows=val('gps').trim().split(/\r?\n/).filter(s=>s.trim()).map(s=>s.split(/[,;\t]/.test(s)?/[,;\t]/:/\s+/).map(t=>t.trim().replace(/^"|"$/g,'')))
+ if(/^lat/i.test(rows[0]?.[0]))rows.shift();mapPoints(rows)
+}catch(e){fail(e)}}
+$('sample').onclick=()=>{$('gps').value='24.37,88.60,Rajshahi,Example A\n23.81,90.41,Dhaka,Example B\n22.35,91.82,Chattogram,Example C';$('apply').click()}
+$('csv').onchange=async e=>{if(e.target.files[0]){$('gps').value=await e.target.files[0].text();$('apply').click()}}
+function kml(s){
+ let doc=new DOMParser().parseFromString(s,'application/xml')
+ let coords=a=>a.textContent.trim().split(/\s+/).map(p=>p.split(',').slice(0,2).map(Number))
+ return [...doc.querySelectorAll('Placemark')].flatMap(p=>[...p.querySelectorAll('Point,Polygon')].map(el=>({properties:{name:p.querySelector('name')?.textContent},geometry:{type:el.localName,coordinates:el.localName==='Point'?coords(el.querySelector('coordinates'))[0]:[...el.querySelectorAll('coordinates')].map(coords)}})))
+}
+$('file').onchange=async e=>{
+ let file=e.target.files[0];if(!file)return
+ try{
+ let j=/\.zip$/i.test(file.name)?await shp(await file.arrayBuffer()):/\.kml$/i.test(file.name)?kml(await file.text()):JSON.parse(await file.text())
+ let fs=[j].flat().flatMap(a=>a.features||[a]),polys=[],rows=[],classes=[]
+ for(let f of fs){
+ let {type,coordinates:c}=f.geometry||f,p=f.properties||{},n=String(p.name||p.NAME||p.AEZ_NAME||p.CLASS||p.class||p.Type||Object.values(p).find(v=>typeof v==='string')||'Area '+(polys.length+1))
+ if(type==='Point'){rows.push([c[1],c[0],n,p.group]);continue}
+ if(type!=='Polygon'&&type!=='MultiPolygon')continue
+ if(type==='Polygon')c=[c]
+ let b=[Infinity,Infinity,-Infinity,-Infinity]
+ for(let [x,y] of c.flat(2)){
+ if(!(x>80&&x<100&&y>15&&y<32))throw Error('Use Bangladesh data in WGS 84 longitude and latitude.')
+ b=[Math.min(b[0],x),Math.min(b[1],y),Math.max(b[2],x),Math.max(b[3],y)]}
+ if(!classes.includes(n))classes.push(n)
+ polys.push({n,b,c,group:classes.indexOf(n)})
+ }
+ if(!rows.length&&!polys.length)throw Error('No supported polygons or points found.')
+ if(rows.length)mapPoints(rows)
+ if(polys.length){
+ if($('layer').selectedIndex){theme=polys;themeName=val('layer')}
+ else{custom=polys;areas=[];mode=1;fileName=file.name}
+ }
+ $('data').textContent=[fileName,themeName].filter(Boolean).join(' · ')||file.name
+ if(!rows.length)$('msg').textContent=''
+ draw()
+ }catch(e){fail(e)}finally{$('file').value=''}
+}
+$('remove').onclick=()=>{theme=[];custom=[];themeName=fileName='';$('data').textContent=$('source').value='';draw()}
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText($('caption').textContent);$('copy').textContent='Copied ✓';setTimeout(()=>$('copy').textContent='Copy caption',1700)}catch{getSelection().selectAllChildren($('caption'));$('copy').textContent='Press Ctrl+C'}}
+$('export').onclick=()=>$('modal').showModal()
+function pixels(){return Math.round(+val('width')*($('format').selectedIndex===2?600:300)/25.4)}
+async function density(blob,dpi){
+ const bytes=new Uint8Array(await blob.arrayBuffer()),v=new DataView(bytes.buffer)
+ const chunk=new Uint8Array(21),d=new DataView(chunk.buffer)
+ d.setUint32(0,9);chunk.set([112,72,89,115],4)
+ d.setUint32(8,Math.round(dpi/.0254));d.setUint32(12,d.getUint32(8));chunk[16]=1
+ let crc=-1
+ for(let i=4;i<17;i++){crc^=chunk[i];for(let j=0;j<8;j++)crc=crc&1?(crc>>>1)^0xedb88320:crc>>>1}
+ d.setUint32(17,~crc)
+ let parts=[bytes.slice(0,33),chunk]
+ for(let i=33;i<bytes.length;){let n=v.getUint32(i)+12;if(v.getUint32(i+4)!==0x70485973)parts.push(bytes.subarray(i,i+n));i+=n}
+ return new Blob(parts,{type:'image/png'})
+}
+function download(blob,ext){
+ let a=document.createElement('a');a.download='Bangladesh-study-map.'+ext;a.href=URL.createObjectURL(blob);a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)
+}
+$('save').onclick=async()=>{
+ let blob=new Blob([svg],{type:'image/svg+xml;charset=utf-8'})
+ if(!$('format').selectedIndex)download(blob,'svg')
+ else{
+ let img=new Image(),c=document.createElement('canvas')
+ c.width=pixels();c.height=Math.round(c.width*H/W)
+ if(c.height>30000||c.width*c.height>80000000){$('modal').close();return fail(Error('Large figure. Export SVG or reduce width.'))}
+ img.src=URL.createObjectURL(blob)
+ try{await img.decode();c.getContext('2d').drawImage(img,0,0,c.width,c.height);c.toBlob(async b=>b?download(await density(b,$('format').selectedIndex===2?600:300),'png'):fail(Error('Use SVG for this size.')))}catch(e){fail(e)}finally{URL.revokeObjectURL(img.src)}
+ }
+ $('modal').close()
+}
+boot().catch(e=>{console.error(e);$('paper').textContent='Unable to load boundaries. Reload in a current browser.'})
